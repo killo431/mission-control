@@ -1,0 +1,31 @@
+{
+  "name": "rg-codebase-engine",
+  "version": "1.0.0",
+  "description": "Ripgrep-powered codebase analysis engine with semantic vector search, linting, and dynamic LLM routing",
+  "author": "xprin",
+  "license": "MIT",
+  "tools": ["exec", "fs"],
+  "parameters": {
+    "command": {
+      "type": "string",
+      "enum": ["search", "lint", "index", "stats", "route"],
+      "description": "Command to execute"
+    },
+    "pattern": {
+      "type": "string",
+      "description": "Search pattern or query"
+    },
+    "path": {
+      "type": "string",
+      "default": ".",
+      "description": "Target directory or file"
+    },
+    "mode": {
+      "type": "string",
+      "enum": ["literal", "semantic"],
+      "default": "literal",
+      "description": "Search mode: literal (ripgrep) or semantic (vector)"
+    }
+  },
+  "tags": ["codebase", "search", "lint", "semantic", "ripgrep", "analysis"]
+}

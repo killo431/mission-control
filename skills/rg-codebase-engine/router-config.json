@@ -1,0 +1,130 @@
+{
+  "version": "1.0",
+  "models": {
+    "mimo-v2.5": {
+      "type": "native",
+      "role": "high-velocity",
+      "max_tokens": 4096,
+      "temperature": 0.3,
+      "capabilities": [
+        "file-search",
+        "boilerplate-generation",
+        "text-processing",
+        "ui-rendering",
+        "fuzzy-search",
+        "syntax-highlighting",
+        "incremental-indexing",
+        "vector-embedding"
+      ]
+    },
+    "deepseek-v4": {
+      "type": "elevated",
+      "role": "deep-reasoning",
+      "max_tokens": 8192,
+      "temperature": 0.1,
+      "capabilities": [
+        "complex-regex",
+        "security-analysis",
+        "architecture-review",
+        "algorithm-optimization",
+        "cross-repo-patterns",
+        "semantic-understanding",
+        "chunk-coherence-validation",
+        "auto-fix-generation"
+      ]
+    }
+  },
+  "routing_rules": {
+    "file-search": {
+      "initial": "mimo-v2.5",
+      "escalation_trigger": "regex-generation-needed",
+      "target": "deepseek-v4"
+    },
+    "code-generation": {
+      "initial": "mimo-v2.5",
+      "escalation_trigger": "test-failure-twice",
+      "target": "deepseek-v4"
+    },
+    "security-audit": {
+      "initial": "deepseek-v4",
+      "escalation_trigger": "visual-layout-review",
+      "target": "mimo-v2.5"
+    },
+    "error-parsing": {
+      "initial": "deepseek-v4",
+      "escalation_trigger": "multimodal-stream",
+      "target": "mimo-v2.5"
+    },
+    "vector-embedding": {
+      "initial": "mimo-v2.5",
+      "escalation_trigger": "coherence-validation-fail",
+      "target": "deepseek-v4"
+    },
+    "semantic-search": {
+      "initial": "mimo-v2.5",
+      "escalation_trigger": "deep-conceptual-understanding",
+      "target": "deepseek-v4"
+    },
+    "auto-fix": {
+      "initial": "deepseek-v4",
+      "escalation_trigger": "tui-preview-needed",
+      "target": "mimo-v2.5"
+    }
+  },
+  "protocols": {
+    "vision_intercept": {
+      "triggers": [".png", ".svg", ".figma", ".mp4", ".avi"],
+      "action": "suspend-text-processing",
+      "forward_to": "mimo-v2.5"
+    },
+    "complexity_escrow": {
+      "triggers": ["non-zero-exit", "systemic-logic-breakdown"],
+      "action": "boot-deepseek-think-max",
+      "calculate": "single-deterministic-correction"
+    },
+    "velocity_brain_split": {
+      "ui_tasks": ["text-streaming", "fuzzy-search", "window-resize"],
+      "brain_tasks": ["architectural-review", "security-audit", "refactor-plan"],
+      "action": "anchor-ui-delegate-brain"
+    }
+  },
+  "agent_spawning": {
+    "file_search": {
+      "count": 2,
+      "model": "mimo-v2.5",
+      "timeout_ms": 30000
+    },
+    "code_generation": {
+      "count": 1,
+      "model": "mimo-v2.5",
+      "timeout_ms": 60000
+    },
+    "security_audit": {
+      "count": 1,
+      "model": "deepseek-v4",
+      "timeout_ms": 120000
+    },
+    "architecture_review": {
+      "count": 1,
+      "model": "deepseek-v4",
+      "timeout_ms": 180000
+    },
+    "testing_validation": {
+      "count": 2,
+      "model": "mimo-v2.5",
+      "timeout_ms": 60000
+    },
+    "bug_fix": {
+      "count": 1,
+      "model": "dynamic",
+      "timeout_ms": 90000
+    }
+  },
+  "performance_targets": {
+    "max_tokens_per_task": 4000,
+    "max_time_simple": 30000,
+    "max_time_complex": 120000,
+    "max_error_rate": 0.1,
+    "max_handoffs_simple": 0
+  }
+}
