@@ -1,6 +1,6 @@
 'use client'
 
-import { createElement, useEffect, useMemo, useState } from 'react'
+import React, { createElement, useEffect, useMemo, useState, Suspense } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import { NavRail } from '@/components/layout/nav-rail'
 import { HeaderBar } from '@/components/layout/header-bar'
@@ -9,7 +9,6 @@ import { Dashboard } from '@/components/dashboard/dashboard'
 import { LogViewerPanel } from '@/components/panels/log-viewer-panel'
 import { CronManagementPanel } from '@/components/panels/cron-management-panel'
 import { MemoryBrowserPanel } from '@/components/panels/memory-browser-panel'
-import { CostTrackerPanel } from '@/components/panels/cost-tracker-panel'
 import { TaskBoardPanel } from '@/components/panels/task-board-panel'
 import { ActivityFeedPanel } from '@/components/panels/activity-feed-panel'
 import { AgentSquadPanelPhase3 } from '@/components/panels/agent-squad-panel-phase3'
@@ -33,10 +32,8 @@ import { SkillsPanel } from '@/components/panels/skills-panel'
 import { LocalAgentsDocPanel } from '@/components/panels/local-agents-doc-panel'
 import { ChannelsPanel } from '@/components/panels/channels-panel'
 import { DebugPanel } from '@/components/panels/debug-panel'
-import { SecurityAuditPanel } from '@/components/panels/security-audit-panel'
 import { NodesPanel } from '@/components/panels/nodes-panel'
 import { ExecApprovalPanel } from '@/components/panels/exec-approval-panel'
-import { SystemMonitorPanel } from '@/components/panels/system-monitor-panel'
 import { ChatPagePanel } from '@/components/panels/chat-page-panel'
 import { ChatPanel } from '@/components/chat/chat-panel'
 import { STORAGE_GATEWAY_URL } from '@/lib/device-identity'
@@ -60,6 +57,10 @@ import { clearOnboardingDismissedThisSession, clearOnboardingReplayFromStart, ge
 import { Button } from '@/components/ui/button'
 import { useMissionControl, type CurrentUser } from '@/store'
 import { apiFetch, ApiError } from '@/lib/api-client'
+
+const LazyCostTrackerPanel = React.lazy(() => import('@/components/panels/cost-tracker-panel').then(m => ({ default: m.CostTrackerPanel })))
+const LazySecurityAuditPanel = React.lazy(() => import('@/components/panels/security-audit-panel').then(m => ({ default: m.SecurityAuditPanel })))
+const LazySystemMonitorPanel = React.lazy(() => import('@/components/panels/system-monitor-panel').then(m => ({ default: m.SystemMonitorPanel })))
 
 interface GatewaySummary {
   id: number
@@ -594,7 +595,7 @@ function ContentRouter({ tab }: { tab: string }) {
     case 'cost-tracker':
     case 'tokens':
     case 'agent-costs':
-      return <CostTrackerPanel />
+      return <Suspense fallback={<Loader />}><LazyCostTrackerPanel /></Suspense>
     case 'users':
       return <UserManagementPanel />
     case 'history':
@@ -623,7 +624,7 @@ function ContentRouter({ tab }: { tab: string }) {
     case 'office':
       return <OfficePanel />
     case 'monitor':
-      return <SystemMonitorPanel />
+      return <Suspense fallback={<Loader />}><LazySystemMonitorPanel /></Suspense>
     case 'skills':
       return <SkillsPanel />
     case 'channels':
@@ -633,7 +634,7 @@ function ContentRouter({ tab }: { tab: string }) {
       if (isLocal) return <LocalModeUnavailable panel={tab} />
       return <NodesPanel />
     case 'security':
-      return <SecurityAuditPanel />
+      return <Suspense fallback={<Loader />}><LazySecurityAuditPanel /></Suspense>
     case 'debug':
       return <DebugPanel />
     case 'exec-approvals':

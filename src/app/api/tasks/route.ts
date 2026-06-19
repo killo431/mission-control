@@ -89,10 +89,9 @@ export async function GET(request: NextRequest) {
       logger.warn({ err }, 'Deferred task reconciliation failed during task list read')
     }
     
-    // Build dynamic query
+    // Build dynamic query — fetch tasks without comment counts (batch later)
     let query = `
-      SELECT t.*, p.name as project_name, p.ticket_prefix as project_prefix,
-        (SELECT COUNT(*) FROM comments c WHERE c.task_id = t.id AND c.workspace_id = t.workspace_id) as comment_count
+      SELECT t.*, p.name as project_name, p.ticket_prefix as project_prefix
       FROM tasks t
       LEFT JOIN projects p
         ON p.id = t.project_id AND p.workspace_id = t.workspace_id
@@ -134,8 +133,27 @@ export async function GET(request: NextRequest) {
     const stmt = db.prepare(query);
     const tasks = stmt.all(...params) as Task[];
     
-    // Parse JSON fields
-    const tasksWithParsedData = tasks.map(mapTaskRow);
+    // Batch-fetch comment counts for all returned tasks (avoids N+1 correlated subquery)
+    const taskIds = tasks.map(t => t.id)
+    const commentCounts = new Map<number, number>()
+    if (taskIds.length > 0) {
+      const placeholders = taskIds.map(() => '?').join(',')
+      const countRows = db.prepare(`
+        SELECT task_id, COUNT(*) as cnt
+        FROM comments
+        WHERE task_id IN (${placeholders}) AND workspace_id = ?
+        GROUP BY task_id
+      `).all(...taskIds, workspaceId) as Array<{ task_id: number; cnt: number }>
+      for (const row of countRows) {
+        commentCounts.set(row.task_id, row.cnt)
+      }
+    }
+    
+    // Parse JSON fields and attach comment counts
+    const tasksWithParsedData = tasks.map(t => {
+      const parsed = mapTaskRow(t)
+      return { ...parsed, comment_count: commentCounts.get(t.id) ?? 0 }
+    });
     
     // Get total count for pagination
     let countQuery = 'SELECT COUNT(*) as total FROM tasks WHERE workspace_id = ?';

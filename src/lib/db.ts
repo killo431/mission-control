@@ -44,7 +44,7 @@ export function getDatabase(): Database.Database {
     // Enable WAL mode for better concurrent access
     db.pragma('journal_mode = WAL');
     db.pragma('synchronous = NORMAL');
-    db.pragma('cache_size = 1000');
+    db.pragma('cache_size = 50000');
     db.pragma('foreign_keys = ON');
     // Retry for up to 5 s before throwing SQLITE_BUSY; prevents contention
     // errors under concurrent Next.js route-handler requests.

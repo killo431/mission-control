@@ -3,10 +3,15 @@
 import { create } from 'zustand'
 import { subscribeWithSelector } from 'zustand/middleware'
 import { MODEL_CATALOG } from '@/lib/models'
+import { loadPersisted, savePersisted, clearPersisted, loadPersistedRaw, savePersistedRaw } from '@/lib/persisted-state'
 
-export type JsonPrimitive = string | number | boolean | null
-export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue | undefined }
-type DashboardLayoutUpdater = string[] | null | ((current: string[] | null) => string[] | null)
+// Import shared types for internal use
+import type { Task, McAgent, McSession, McConversation, McChatMessage, JsonPrimitive, JsonValue } from '@/types'
+
+// Re-export shared types from canonical source (excluding locally defined Comment, ChatAttachment)
+export type { Task, McAgent, McSession, McConversation, McChatMessage, JsonPrimitive, JsonValue } from '@/types'
+
+export type DashboardLayoutUpdater = string[] | null | ((current: string[] | null) => string[] | null)
 
 // Enhanced types for Mission Control
 export interface Session {
@@ -95,41 +100,7 @@ export interface ModelConfig {
   costPer1k: number
 }
 
-// Mission Control Phase 2 Types
-export interface Task {
-  id: number
-  title: string
-  description?: string
-  status: 'backlog' | 'inbox' | 'assigned' | 'awaiting_owner' | 'in_progress' | 'review' | 'quality_review' | 'done' | 'failed'
-  priority: 'low' | 'medium' | 'high' | 'critical' | 'urgent'
-  project_id?: number
-  project_ticket_no?: number
-  project_name?: string
-  project_prefix?: string
-  ticket_ref?: string
-  assigned_to?: string
-  created_by: string
-  created_at: number
-  updated_at: number
-  due_date?: number
-  estimated_hours?: number
-  actual_hours?: number
-  outcome?: 'success' | 'failed' | 'partial' | 'abandoned'
-  error_message?: string
-  resolution?: string
-  feedback_rating?: number
-  feedback_notes?: string
-  retry_count?: number
-  completed_at?: number
-  tags?: string[]
-  metadata?: JsonValue
-  github_issue_number?: number
-  github_repo?: string
-  github_synced_at?: number
-  github_branch?: string
-  github_pr_number?: number
-  github_pr_state?: string
-}
+// Mission Control Phase 2 Types (Task, Comment, ChatAttachment re-exported from @/types)
 
 export interface Agent {
   id: number
@@ -502,6 +473,8 @@ interface MissionControlStore {
   addTokenUsage: (usage: TokenUsage) => void
   getUsageByModel: (timeframe: 'day' | 'week' | 'month') => Record<string, number>
   getTotalCost: (timeframe: 'day' | 'week' | 'month') => number
+  _usageByModelCache: { tokenUsageLength: number; timeframe: string; result: Record<string, number> } | null
+  _totalCostCache: { tokenUsageLength: number; timeframe: string; result: number } | null
 
   // Model Configuration
   availableModels: ModelConfig[]
@@ -631,39 +604,27 @@ export const useMissionControl = create<MissionControlStore>()(
 
     // Update availability
     updateAvailable: null,
-    updateDismissedVersion: (() => {
-      if (typeof window === 'undefined') return null
-      try { return localStorage.getItem('mc-update-dismissed-version') } catch { return null }
-    })(),
+    updateDismissedVersion: loadPersistedRaw('mc-update-dismissed-version', null),
     setUpdateAvailable: (info) => set({ updateAvailable: info }),
     dismissUpdate: (version) => {
-      try { localStorage.setItem('mc-update-dismissed-version', version) } catch {}
+      savePersistedRaw('mc-update-dismissed-version', version)
       set({ updateDismissedVersion: version })
     },
 
     // OpenClaw update availability
     openclawUpdate: null,
-    openclawUpdateDismissedVersion: (() => {
-      if (typeof window === 'undefined') return null
-      try { return localStorage.getItem('mc-openclaw-update-dismissed') } catch { return null }
-    })(),
+    openclawUpdateDismissedVersion: loadPersistedRaw('mc-openclaw-update-dismissed', null),
     setOpenclawUpdate: (info) => set({ openclawUpdate: info }),
     dismissOpenclawUpdate: (version) => {
-      try { localStorage.setItem('mc-openclaw-update-dismissed', version) } catch {}
+      savePersistedRaw('mc-openclaw-update-dismissed', version)
       set({ openclawUpdateDismissedVersion: version })
     },
 
     // OpenClaw Doctor banner dismiss
-    doctorDismissedAt: (() => {
-      if (typeof window === 'undefined') return null
-      try {
-        const raw = localStorage.getItem('mc-doctor-dismissed-at')
-        return raw ? Number(raw) : null
-      } catch { return null }
-    })(),
+    doctorDismissedAt: loadPersisted<number | null>('mc-doctor-dismissed-at', null),
     dismissDoctor: () => {
       const now = Date.now()
-      try { localStorage.setItem('mc-doctor-dismissed-at', String(now)) } catch {}
+      savePersisted('mc-doctor-dismissed-at', now)
       set({ doctorDismissedAt: now })
     },
 
@@ -757,8 +718,14 @@ export const useMissionControl = create<MissionControlStore>()(
       set((state) => ({
         tokenUsage: [...state.tokenUsage, usage].slice(-2000),
       })),
+    // Memoization caches for expensive computed values
+    _usageByModelCache: null as { tokenUsageLength: number; timeframe: string; result: Record<string, number> } | null,
+    _totalCostCache: null as { tokenUsageLength: number; timeframe: string; result: number } | null,
     getUsageByModel: (timeframe) => {
-      const { tokenUsage } = get()
+      const { tokenUsage, _usageByModelCache } = get()
+      if (_usageByModelCache && _usageByModelCache.tokenUsageLength === tokenUsage.length && _usageByModelCache.timeframe === timeframe) {
+        return _usageByModelCache.result
+      }
       const now = new Date()
       let cutoff: Date
 
@@ -776,15 +743,20 @@ export const useMissionControl = create<MissionControlStore>()(
           cutoff = new Date(0)
       }
 
-      return tokenUsage
+      const result = tokenUsage
         .filter((usage) => new Date(usage.date) >= cutoff)
         .reduce((acc, usage) => {
           acc[usage.model] = (acc[usage.model] || 0) + usage.totalTokens
           return acc
         }, {} as Record<string, number>)
+      set({ _usageByModelCache: { tokenUsageLength: tokenUsage.length, timeframe, result } })
+      return result
     },
     getTotalCost: (timeframe) => {
-      const { tokenUsage } = get()
+      const { tokenUsage, _totalCostCache } = get()
+      if (_totalCostCache && _totalCostCache.tokenUsageLength === tokenUsage.length && _totalCostCache.timeframe === timeframe) {
+        return _totalCostCache.result
+      }
       const now = new Date()
       let cutoff: Date
 
@@ -802,9 +774,11 @@ export const useMissionControl = create<MissionControlStore>()(
           cutoff = new Date(0)
       }
 
-      return tokenUsage
+      const result = tokenUsage
         .filter((usage) => new Date(usage.date) >= cutoff)
         .reduce((acc, usage) => acc + usage.cost, 0)
+      set({ _totalCostCache: { tokenUsageLength: tokenUsage.length, timeframe, result } })
+      return result
     },
 
     // Model Configuration
@@ -816,23 +790,15 @@ export const useMissionControl = create<MissionControlStore>()(
     setCurrentUser: (user) => set({ currentUser: user }),
 
     // Tenant / Organization context
-    activeTenant: (() => {
-      if (typeof window === 'undefined') return null
-      try {
-        const raw = localStorage.getItem('mc-active-tenant')
-        return raw ? JSON.parse(raw) as Tenant : null
-      } catch { return null }
-    })(),
+    activeTenant: loadPersisted<Tenant | null>('mc-active-tenant', null),
     tenants: [],
     osUsers: [],
     setActiveTenant: (tenant) => {
-      try {
-        if (tenant) {
-          localStorage.setItem('mc-active-tenant', JSON.stringify(tenant))
-        } else {
-          localStorage.removeItem('mc-active-tenant')
-        }
-      } catch {}
+      if (tenant) {
+        savePersisted('mc-active-tenant', tenant)
+      } else {
+        clearPersisted('mc-active-tenant')
+      }
       set({ activeTenant: tenant })
     },
     setTenants: (tenants) => set({ tenants }),
@@ -855,22 +821,14 @@ export const useMissionControl = create<MissionControlStore>()(
     },
 
     // Project context
-    activeProject: (() => {
-      if (typeof window === 'undefined') return null
-      try {
-        const raw = localStorage.getItem('mc-active-project')
-        return raw ? JSON.parse(raw) as Project : null
-      } catch { return null }
-    })(),
+    activeProject: loadPersisted<Project | null>('mc-active-project', null),
     projects: [],
     setActiveProject: (project) => {
-      try {
-        if (project) {
-          localStorage.setItem('mc-active-project', JSON.stringify(project))
-        } else {
-          localStorage.removeItem('mc-active-project')
-        }
-      } catch {}
+      if (project) {
+        savePersisted('mc-active-project', project)
+      } else {
+        clearPersisted('mc-active-project')
+      }
       set({ activeProject: project })
     },
     setProjects: (projects) => set({ projects }),
@@ -916,25 +874,17 @@ export const useMissionControl = create<MissionControlStore>()(
     setSecurityPosture: (posture) => set({ securityPosture: posture }),
 
     // Dashboard Layout
-    dashboardLayout: (() => {
-      if (typeof window === 'undefined') return null
-      try {
-        const raw = localStorage.getItem('mc-dashboard-layout')
-        return raw ? JSON.parse(raw) as string[] : null
-      } catch { return null }
-    })(),
+    dashboardLayout: loadPersisted<string[] | null>('mc-dashboard-layout', null),
     setDashboardLayout: (layoutOrUpdater) => {
       const currentLayout = get().dashboardLayout
       const layout = typeof layoutOrUpdater === 'function'
         ? layoutOrUpdater(currentLayout)
         : layoutOrUpdater
-      try {
-        if (layout) {
-          localStorage.setItem('mc-dashboard-layout', JSON.stringify(layout))
-        } else {
-          localStorage.removeItem('mc-dashboard-layout')
-        }
-      } catch {}
+      if (layout) {
+        savePersisted('mc-dashboard-layout', layout)
+      } else {
+        clearPersisted('mc-dashboard-layout')
+      }
       set({ dashboardLayout: layout })
     },
 
@@ -944,37 +894,19 @@ export const useMissionControl = create<MissionControlStore>()(
 
     // UI State — sidebar & layout persistence
     activeTab: 'overview',
-    sidebarExpanded: (() => {
-      if (typeof window === 'undefined') return false
-      try { return localStorage.getItem('mc-sidebar-expanded') === 'true' } catch { return false }
-    })(),
-    collapsedGroups: (() => {
-      if (typeof window === 'undefined') return [] as string[]
-      try {
-        const raw = localStorage.getItem('mc-sidebar-groups')
-        return raw ? JSON.parse(raw) as string[] : []
-      } catch { return [] as string[] }
-    })(),
-    liveFeedOpen: (() => {
-      if (typeof window === 'undefined') return true
-      try { return localStorage.getItem('mc-livefeed-open') !== 'false' } catch { return true }
-    })(),
-    headerDensity: (() => {
-      if (typeof window === 'undefined') return 'focus' as const
-      try {
-        const raw = localStorage.getItem('mc-header-density')
-        return raw === 'compact' ? 'compact' : 'focus'
-      } catch { return 'focus' as const }
-    })(),
+    sidebarExpanded: loadPersistedRaw('mc-sidebar-expanded', null) === 'true',
+    collapsedGroups: loadPersisted<string[]>('mc-sidebar-groups', []),
+    liveFeedOpen: loadPersistedRaw('mc-livefeed-open', null) !== 'false',
+    headerDensity: (loadPersistedRaw('mc-header-density', null) === 'compact' ? 'compact' : 'focus') as 'focus' | 'compact',
     setActiveTab: (tab) => set({ activeTab: tab }),
     toggleSidebar: () =>
       set((state) => {
         const next = !state.sidebarExpanded
-        try { localStorage.setItem('mc-sidebar-expanded', String(next)) } catch {}
+        savePersistedRaw('mc-sidebar-expanded', String(next))
         return { sidebarExpanded: next }
       }),
     setSidebarExpanded: (expanded) => {
-      try { localStorage.setItem('mc-sidebar-expanded', String(expanded)) } catch {}
+      savePersistedRaw('mc-sidebar-expanded', String(expanded))
       set({ sidebarExpanded: expanded })
     },
     toggleGroup: (groupId) =>
@@ -982,17 +914,17 @@ export const useMissionControl = create<MissionControlStore>()(
         const next = state.collapsedGroups.includes(groupId)
           ? state.collapsedGroups.filter(g => g !== groupId)
           : [...state.collapsedGroups, groupId]
-        try { localStorage.setItem('mc-sidebar-groups', JSON.stringify(next)) } catch {}
+        savePersisted('mc-sidebar-groups', next)
         return { collapsedGroups: next }
       }),
     toggleLiveFeed: () =>
       set((state) => {
         const next = !state.liveFeedOpen
-        try { localStorage.setItem('mc-livefeed-open', String(next)) } catch {}
+        savePersistedRaw('mc-livefeed-open', String(next))
         return { liveFeedOpen: next }
       }),
     setHeaderDensity: (mode) => {
-      try { localStorage.setItem('mc-header-density', mode) } catch {}
+      savePersistedRaw('mc-header-density', mode)
       set({ headerDensity: mode })
     },
 

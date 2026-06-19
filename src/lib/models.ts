@@ -28,6 +28,12 @@ export const MODEL_CATALOG: ModelConfig[] = [
   { alias: 'kimi', name: 'moonshot/kimi-k2.5', provider: 'moonshot', description: 'Alternative provider', costPer1k: 1.0 },
   { alias: 'venice-llama-3.3-70b', name: 'venice/llama-3.3-70b', provider: 'venice', description: 'Venice AI Llama 3.3 70B', costPer1k: 0.7 },
   { alias: 'minimax', name: 'minimax/minimax-m2.1', provider: 'minimax', description: 'Cost-effective, strong coding', costPer1k: 0.3 },
+  // MiMo-Code
+  { alias: 'mimo-v2.5-pro', name: 'mimo/MiMo-V2.5-pro', provider: 'mimo', description: 'MiMo-V2.5 Pro - highest quality', costPer1k: 5.0 },
+  { alias: 'mimo-v2.5', name: 'mimo/MiMo-V2.5', provider: 'mimo', description: 'MiMo-V2.5 - balanced performance', costPer1k: 2.0 },
+  // DeepSeek
+  { alias: 'deepseek-v4-pro', name: 'deepseek/deepseek-v4-pro', provider: 'deepseek', description: 'DeepSeek V4 Pro - premium reasoning', costPer1k: 8.0 },
+  { alias: 'deepseek-v4-flash', name: 'deepseek/deepseek-v4-flash', provider: 'deepseek', description: 'DeepSeek V4 Flash - fast inference', costPer1k: 1.0 },
 ]
 
 export function getModelByAlias(alias: string): ModelConfig | undefined {

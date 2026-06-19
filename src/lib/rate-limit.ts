@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { extractClientIpFromTrusted } from './request'
 import { logSecurityEvent } from './security-events'
+import { getDatabase } from './db'
 
 interface RateLimitEntry {
   count: number
@@ -18,6 +19,73 @@ interface RateLimiterOptions {
 }
 
 const DEFAULT_MAX_ENTRIES = 10_000
+
+let rateLimitTableCreated = false
+
+function ensureRateLimitTable(): void {
+  if (rateLimitTableCreated) return
+  try {
+    const db = getDatabase()
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS rate_limit_counters (
+        key TEXT NOT NULL,
+        limiter_id TEXT NOT NULL,
+        count INTEGER NOT NULL DEFAULT 1,
+        reset_at INTEGER NOT NULL,
+        PRIMARY KEY (key, limiter_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_rate_limit_reset ON rate_limit_counters(reset_at);
+    `)
+    rateLimitTableCreated = true
+  } catch {
+    // DB not ready yet — will retry on next call
+  }
+}
+
+function persistRateLimitEntry(key: string, limiterId: string, count: number, resetAt: number): void {
+  try {
+    const db = getDatabase()
+    db.prepare(`
+      INSERT INTO rate_limit_counters (key, limiter_id, count, reset_at)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(key, limiter_id) DO UPDATE SET count = ?, reset_at = ?
+    `).run(key, limiterId, count, resetAt, count, resetAt)
+  } catch {
+    // non-fatal — in-memory fallback is already active
+  }
+}
+
+function loadRateLimitEntry(key: string, limiterId: string): RateLimitEntry | null {
+  try {
+    const db = getDatabase()
+    const row = db.prepare(`
+      SELECT count, reset_at FROM rate_limit_counters
+      WHERE key = ? AND limiter_id = ?
+    `).get(key, limiterId) as { count: number; reset_at: number } | undefined
+    if (!row) return null
+    return { count: row.count, resetAt: row.reset_at }
+  } catch {
+    return null
+  }
+}
+
+function deleteRateLimitEntry(key: string, limiterId: string): void {
+  try {
+    const db = getDatabase()
+    db.prepare('DELETE FROM rate_limit_counters WHERE key = ? AND limiter_id = ?').run(key, limiterId)
+  } catch {
+    // non-fatal
+  }
+}
+
+function cleanupExpiredEntries(): void {
+  try {
+    const db = getDatabase()
+    db.prepare('DELETE FROM rate_limit_counters WHERE reset_at < ?').run(Date.now())
+  } catch {
+    // non-fatal
+  }
+}
 
 /** Evict the entry with the earliest resetAt when at capacity */
 function evictOldest(store: Map<string, RateLimitEntry>) {
@@ -47,23 +115,26 @@ export function extractClientIp(request: Request): string {
   return extractClientIpFromTrusted(request, TRUSTED_PROXIES)
 }
 
+let _limiterSeq = 0
+
 export function createRateLimiter(options: RateLimiterOptions) {
   const store = new Map<string, RateLimitEntry>()
   const maxEntries = options.maxEntries ?? DEFAULT_MAX_ENTRIES
+  const limiterId = `ip_${++_limiterSeq}`
 
-  // Periodic cleanup every 60s
+  ensureRateLimitTable()
+
+  // Periodic cleanup every 60s — both in-memory and DB
   const cleanupInterval = setInterval(() => {
     const now = Date.now()
     for (const [key, entry] of store) {
       if (now > entry.resetAt) store.delete(key)
     }
+    cleanupExpiredEntries()
   }, 60_000)
-  // Don't prevent process exit
   if (cleanupInterval.unref) cleanupInterval.unref()
 
   return function checkRateLimit(request: Request): NextResponse | null {
-    // Allow disabling non-critical rate limiting for E2E tests
-    // In CI, standalone server runs with NODE_ENV=production but needs rate limit bypass
     if (process.env.MC_DISABLE_RATE_LIMIT === '1' && !options.critical && (process.env.NODE_ENV !== 'production' || process.env.MISSION_CONTROL_TEST_MODE === '1')) return null
     const ip = extractClientIp(request)
     const now = Date.now()
@@ -71,11 +142,14 @@ export function createRateLimiter(options: RateLimiterOptions) {
 
     if (!entry || now > entry.resetAt) {
       if (!entry && store.size >= maxEntries) evictOldest(store)
-      store.set(ip, { count: 1, resetAt: now + options.windowMs })
+      const newEntry = { count: 1, resetAt: now + options.windowMs }
+      store.set(ip, newEntry)
+      persistRateLimitEntry(ip, limiterId, 1, newEntry.resetAt)
       return null
     }
 
     entry.count++
+    persistRateLimitEntry(ip, limiterId, entry.count, entry.resetAt)
     if (entry.count > options.maxRequests) {
       try { logSecurityEvent({ event_type: 'rate_limit_hit', severity: 'warning', source: 'rate-limiter', detail: JSON.stringify({ ip }), ip_address: ip, workspace_id: 1, tenant_id: 1 }) } catch {}
       return NextResponse.json(
@@ -125,12 +199,16 @@ export const heavyLimiter = createRateLimiter({
 export function createAgentRateLimiter(options: RateLimiterOptions) {
   const store = new Map<string, RateLimitEntry>()
   const maxEntries = options.maxEntries ?? DEFAULT_MAX_ENTRIES
+  const limiterId = `agent_${++_limiterSeq}`
+
+  ensureRateLimitTable()
 
   const cleanupInterval = setInterval(() => {
     const now = Date.now()
     for (const [key, entry] of store) {
       if (now > entry.resetAt) store.delete(key)
     }
+    cleanupExpiredEntries()
   }, 60_000)
   if (cleanupInterval.unref) cleanupInterval.unref()
 
@@ -144,11 +222,14 @@ export function createAgentRateLimiter(options: RateLimiterOptions) {
 
     if (!entry || now > entry.resetAt) {
       if (!entry && store.size >= maxEntries) evictOldest(store)
-      store.set(key, { count: 1, resetAt: now + options.windowMs })
+      const newEntry = { count: 1, resetAt: now + options.windowMs }
+      store.set(key, newEntry)
+      persistRateLimitEntry(key, limiterId, 1, newEntry.resetAt)
       return null
     }
 
     entry.count++
+    persistRateLimitEntry(key, limiterId, entry.count, entry.resetAt)
     if (entry.count > options.maxRequests) {
       try { logSecurityEvent({ event_type: 'rate_limit_hit', severity: 'warning', source: 'rate-limiter', agent_name: agentName || undefined, detail: JSON.stringify({ ip: key }), ip_address: typeof key === 'string' ? key : 'unknown', workspace_id: 1, tenant_id: 1 }) } catch {}
       const who = agentName ? `Agent "${agentName}"` : 'Client'
@@ -191,12 +272,16 @@ export const agentTaskLimiter = createAgentRateLimiter({
 export function createKeyedRateLimiter(options: RateLimiterOptions) {
   const store = new Map<string, RateLimitEntry>()
   const maxEntries = options.maxEntries ?? DEFAULT_MAX_ENTRIES
+  const limiterId = `keyed_${++_limiterSeq}`
+
+  ensureRateLimitTable()
 
   const cleanupInterval = setInterval(() => {
     const now = Date.now()
     for (const [key, entry] of store) {
       if (now > entry.resetAt) store.delete(key)
     }
+    cleanupExpiredEntries()
   }, 60_000)
   if (cleanupInterval.unref) cleanupInterval.unref()
 
@@ -208,11 +293,14 @@ export function createKeyedRateLimiter(options: RateLimiterOptions) {
 
     if (!entry || now > entry.resetAt) {
       if (!entry && store.size >= maxEntries) evictOldest(store)
-      store.set(key, { count: 1, resetAt: now + options.windowMs })
+      const newEntry = { count: 1, resetAt: now + options.windowMs }
+      store.set(key, newEntry)
+      persistRateLimitEntry(key, limiterId, 1, newEntry.resetAt)
       return null
     }
 
     entry.count++
+    persistRateLimitEntry(key, limiterId, entry.count, entry.resetAt)
     if (entry.count > options.maxRequests) {
       try { logSecurityEvent({ event_type: 'rate_limit_hit', severity: 'warning', source: 'rate-limiter', detail: JSON.stringify({ key }), ip_address: 'n/a', workspace_id: 1, tenant_id: 1 }) } catch {}
       return NextResponse.json(

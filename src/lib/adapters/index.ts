@@ -4,6 +4,7 @@ import { CrewAIAdapter } from './crewai'
 import { LangGraphAdapter } from './langgraph'
 import { AutoGenAdapter } from './autogen'
 import { ClaudeSdkAdapter } from './claude-sdk'
+import { MimoCodeAdapter } from './mimo-code'
 import type { FrameworkAdapter } from './adapter'
 
 const adapters: Record<string, () => FrameworkAdapter> = {
@@ -13,6 +14,7 @@ const adapters: Record<string, () => FrameworkAdapter> = {
   langgraph: () => new LangGraphAdapter(),
   autogen: () => new AutoGenAdapter(),
   'claude-sdk': () => new ClaudeSdkAdapter(),
+  'mimo-code': () => new MimoCodeAdapter(),
 }
 
 export function getAdapter(framework: string): FrameworkAdapter {

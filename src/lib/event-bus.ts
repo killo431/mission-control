@@ -37,7 +37,10 @@ export type EventType =
   | 'run.completed'
   | 'run.eval_attached'
   | 'task.escalated'
+  | 'task.reassigned'
   | 'session.updated'
+  | 'agent.reconnected'
+  | 'agent.reconnect_failed'
 
 class ServerEventBus extends EventEmitter {
   private static instance: ServerEventBus | null = null
